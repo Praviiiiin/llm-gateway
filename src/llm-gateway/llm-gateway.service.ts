@@ -1,25 +1,19 @@
-import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { ProviderSelectorService } from 'src/providers/provider-selector.service';
-import { GroqService } from 'src/providers/groq.service';
 import { LlmRequestsService } from 'src/llm-requests/llm-requests.service';
 import { FinalRequestStatus } from '../llm-requests/dto/update-llm-request.dto';
+import { ProviderRegistryService } from 'src/providers/provider-registry.service';
 
 @Injectable()
 export class LlmGatewayService {
     constructor(
         private readonly providerSelector: ProviderSelectorService,
-        private readonly groqService: GroqService,
+        private readonly providerRegistry: ProviderRegistryService,
         private readonly llmRequestsService: LlmRequestsService,
     ) {}
 
     async generate(prompt: string) {
         const provider = await this.providerSelector.selectProvider();
-
-        if (provider.name !== 'groq') {
-            throw new ServiceUnavailableException(
-                `No adapter is configured for provider:${provider.name}`,
-            );
-        }
 
         const model = 'openai/gpt-oss-120b';
 
@@ -31,7 +25,8 @@ export class LlmGatewayService {
         const startTime = Date.now();
 
         try{
-            const result = await this.groqService.generateResponse(prompt);
+            const adapter = this.providerRegistry.getAdapter(provider.name);
+            const result = await adapter.generateResponse(prompt);
 
             const latencyMs = Date.now() - startTime;
 
