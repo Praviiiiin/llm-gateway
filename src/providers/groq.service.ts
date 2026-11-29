@@ -1,8 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import Groq from 'groq-sdk';
+import { LlmProviderAdapter } from './interfaces/llm-provider.interface';
 
 @Injectable()
-export class GroqService {
+export class GroqService implements LlmProviderAdapter{
     private readonly groq: Groq;
 
     constructor() {
