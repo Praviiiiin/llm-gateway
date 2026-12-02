@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { GroqService } from './groq.service';
 import { Cron, CronExpression } from '@nestjs/schedule';
+import { GeminiService } from './gemini.service';
 
 @Injectable()
 export class ProviderHealthService {
@@ -10,6 +11,7 @@ export class ProviderHealthService {
     constructor(
         private readonly prisma: PrismaService,
         private readonly groqService: GroqService,
+        private readonly geminiService: GeminiService,
     ) {}
 
     async checkGroqHealth() {
@@ -44,5 +46,28 @@ export class ProviderHealthService {
         this.logger.log(
             `Groq health check completed: ${provider.healthStatus}`,
         );
+    }
+    
+    async checkGeminiHealth() {
+        const provider = await this.prisma.llmProvider.findUnique({
+            where: { name: 'gemini' },
+        });
+
+        if (!provider) {
+            throw new NotFoundException('Gemini provider is not registered');
+        }
+
+        const isHealthy = await this.geminiService.checkHealth();
+
+        const updatedProvider = await this.prisma.llmProvider.update({
+            where: { id: provider.id },
+            data: {
+                healthStatus: isHealthy ? 'HEALTHY' : 'UNHEALTHY',
+                lastHealthCheckAt: new Date(),
+                lastHealthError: isHealthy ? null : 'Gemini health check failed',
+            },
+        });
+
+        return updatedProvider;
     }
 }
