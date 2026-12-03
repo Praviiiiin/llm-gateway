@@ -16,15 +16,15 @@ export class GeminiService implements LlmProviderAdapter{
         this.gemini = new GoogleGenAI({ apiKey });
     }
 
-    async generateResponse(prompt: string) {
+    async generateResponse(prompt: string, model: string) {
         const result = await this.gemini.models.generateContent({
-            model: 'gemini-3.5-flash-lite',
+            model,
             contents: prompt
         });
 
         return {
             response: result.text ?? null,
-            model: 'gemini-3.5-flash-lite',
+            model,
             usage: result.usageMetadata
                 ? {
                     prompt_tokens: result.usageMetadata.promptTokenCount,
