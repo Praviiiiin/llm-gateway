@@ -3,9 +3,15 @@ import { ProviderSelectorService } from 'src/providers/provider-selector.service
 import { LlmRequestsService } from 'src/llm-requests/llm-requests.service';
 import { FinalRequestStatus } from '../llm-requests/dto/update-llm-request.dto';
 import { ProviderRegistryService } from 'src/providers/provider-registry.service';
+import { ServiceUnavailableException } from '@nestjs/common';
 
 @Injectable()
 export class LlmGatewayService {
+    private readonly providerModels: Record<string, string> = {
+        groq: 'openai/gpt-oss-120b',
+        gemini: 'gemini-3.5-flash-lite',
+    };
+
     constructor(
         private readonly providerSelector: ProviderSelectorService,
         private readonly providerRegistry: ProviderRegistryService,
@@ -15,7 +21,18 @@ export class LlmGatewayService {
     async generate(prompt: string) {
         const provider = await this.providerSelector.selectProvider();
 
-        const model = 'openai/gpt-oss-120b';
+        const providerModels: Record<string, string> = {
+            groq: 'openai/gpt-oss-120b',
+            gemini: 'gemini-3.5-flash-lite',
+            };
+
+            const model = providerModels[provider.name];
+
+            if (!model) {
+            throw new ServiceUnavailableException(
+                `No model configured for provider: ${provider.name}`,
+            );
+        }
 
         const request = await this.llmRequestsService.createPendingRequest(
             model, 
@@ -26,7 +43,7 @@ export class LlmGatewayService {
 
         try{
             const adapter = this.providerRegistry.getAdapter(provider.name);
-            const result = await adapter.generateResponse(prompt);
+            const result = await adapter.generateResponse(prompt, model);
 
             const latencyMs = Date.now() - startTime;
 
@@ -54,5 +71,25 @@ export class LlmGatewayService {
 
             throw error;
         }
+    }
+
+    private async executeProvider(
+        providerName: string,
+        prompt: string,
+    ) {
+        const model = this.providerModels[providerName];
+
+        if(!model) {
+            throw new ServiceUnavailableException(
+                `No model configured for the provider: ${providerName}`,
+            );
+        }
+
+        const adapter = this.providerRegistry.getAdapter(providerName);
+
+        return {
+            model,
+            result: await adapter.generateResponse(prompt, model)
+        };
     }
 }
