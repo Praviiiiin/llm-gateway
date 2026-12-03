@@ -1,5 +1,5 @@
 export interface LlmProviderAdapter {
-    generateResponse(prompt: string): Promise< {
+    generateResponse(prompt: string, model: string): Promise< {
         response: string | null;
         model: string;
         usage?: {
