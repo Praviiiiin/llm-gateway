@@ -18,7 +18,7 @@ export class GroqService implements LlmProviderAdapter{
         })
     }
 
-    async generateResponse(prompt: string) {
+    async generateResponse(prompt: string, model: string) {
         const completion = await this.groq.chat.completions.create({
             messages: [
                 {
@@ -26,7 +26,7 @@ export class GroqService implements LlmProviderAdapter{
                     content: prompt
                 },
             ],
-            model: 'openai/gpt-oss-120b',
+            model,
         });
 
         return {
