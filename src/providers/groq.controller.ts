@@ -25,7 +25,7 @@ export class GroqController {
     const startTime = Date.now();
 
     try {
-      const result = await this.groqService.generateResponse(body.prompt);
+      const result = await this.groqService.generateResponse(body.prompt, model);
 
       const latencyMs = Date.now() - startTime;
 
