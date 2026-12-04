@@ -19,59 +19,89 @@ export class LlmGatewayService {
     ) {}
 
     async generate(prompt: string) {
-        const provider = await this.providerSelector.selectProvider();
+    const primaryProvider = await this.providerSelector.selectProvider();
 
-        const providerModels: Record<string, string> = {
-            groq: 'openai/gpt-oss-120b',
-            gemini: 'gemini-3.5-flash-lite',
-            };
+    const request = await this.llmRequestsService.createPendingRequest(
+        this.providerModels[primaryProvider.name],
+        primaryProvider.id,
+    );
 
-            const model = providerModels[provider.name];
+    const startTime = Date.now();
 
-            if (!model) {
+    try {
+        const primaryResult = await this.executeProvider(
+            primaryProvider.name,
+            prompt,
+        );
+
+        const latencyMs = Date.now() - startTime;
+
+        await this.llmRequestsService.updateRequest(request.id, {
+            status: FinalRequestStatus.SUCCESS,
+            inputTokens: primaryResult.result.usage?.prompt_tokens ?? 0,
+            outputTokens: primaryResult.result.usage?.completion_tokens ?? 0,
+            latencyMs,
+        });
+
+        return {
+            requestId: request.id,
+            provider: primaryProvider.name,
+            ...primaryResult.result,
+        };
+
+    } catch (primaryError) {
+        const fallbackProvider =
+            await this.providerSelector.selectFallbackProvider(
+                primaryProvider.id,
+            );
+
+        if (!fallbackProvider) {
+            await this.llmRequestsService.updateRequest(request.id, {
+                status: FinalRequestStatus.FAILED,
+                latencyMs: Date.now() - startTime,
+                errorCode: 'ALL_PROVIDERS_FAILED',
+            });
+
             throw new ServiceUnavailableException(
-                `No model configured for provider: ${provider.name}`,
+                'All available LLM providers failed',
             );
         }
 
-        const request = await this.llmRequestsService.createPendingRequest(
-            model, 
-            provider.id,
-        );
-
-        const startTime = Date.now();
-
-        try{
-            const adapter = this.providerRegistry.getAdapter(provider.name);
-            const result = await adapter.generateResponse(prompt, model);
+        try {
+            const fallbackResult = await this.executeProvider(
+                fallbackProvider.name,
+                prompt,
+            );
 
             const latencyMs = Date.now() - startTime;
 
             await this.llmRequestsService.updateRequest(request.id, {
+                providerId: fallbackProvider.id,
                 status: FinalRequestStatus.SUCCESS,
-                inputTokens: result.usage?.prompt_tokens ?? 0,
-                outputTokens: result.usage?.completion_tokens ?? 0,
-                latencyMs, 
+                inputTokens: fallbackResult.result.usage?.prompt_tokens ?? 0,
+                outputTokens: fallbackResult.result.usage?.completion_tokens ?? 0,
+                latencyMs,
             });
 
             return {
                 requestId: request.id,
-                provider: provider.name,
-                ...result,
+                provider: fallbackProvider.name,
+                ...fallbackResult.result,
             };
-            
-        } catch(error) {
-            const latencyMs = Date.now() - startTime;
 
+        } catch (fallbackError) {
             await this.llmRequestsService.updateRequest(request.id, {
                 status: FinalRequestStatus.FAILED,
-                latencyMs,
-                errorCode: error instanceof Error ? error.name : 'UNKNOWN_ERROR',
+                latencyMs: Date.now() - startTime,
+                errorCode: 'ALL_PROVIDERS_FAILED',
             });
 
-            throw error;
+            throw new ServiceUnavailableException(
+                'All available LLM providers failed',
+            );
         }
     }
+}
 
     private async executeProvider(
         providerName: string,
