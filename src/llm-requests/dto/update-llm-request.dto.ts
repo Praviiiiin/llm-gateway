@@ -34,4 +34,8 @@ export class UpdateLlmRequestDto {
   @IsOptional()
   @IsString()
   errorCode?: string;
+
+  @IsOptional()
+  @IsString()
+  providerId?: string;
 }
