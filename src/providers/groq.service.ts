@@ -19,11 +19,6 @@ export class GroqService implements LlmProviderAdapter{
     }
 
     async generateResponse(prompt: string, model: string) {
-
-        if(prompt.includes('[STIMULATE_GROQ_FAILURE')) {
-            throw new Error('STIMULATED_GROQ_FAILURE');
-        }
-        
         const completion = await this.groq.chat.completions.create({
             messages: [
                 {
