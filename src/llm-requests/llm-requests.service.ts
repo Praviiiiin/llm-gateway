@@ -32,4 +32,37 @@ export class LlmRequestsService {
             },
         });
     }
+
+    async createAttempt(
+        requestId: string,
+        providerId: string,
+        model: string,
+    ) {
+        return this.prisma.llmProviderAttempt.create({
+            data: {
+                requestId,
+                providerId,
+                model,
+                status: 'PENDING'
+            }
+        })
+    }
+
+    async updateAttempt(
+        id: string,
+        data: {
+            status: 'SUCCESS' | 'FAILED' | 'PENDING';
+            inputTokens?: number,
+            outputTokens?: number,
+            latencyMs?: number,
+            errorCode?: string,
+        },
+    ) {
+        return this.prisma.llmProviderAttempt.update({
+            where: {
+                id,
+            },
+            data
+        });
+    }
 }
