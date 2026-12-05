@@ -26,6 +26,12 @@ export class LlmGatewayService {
         primaryProvider.id,
     );
 
+    const primaryAttempt = await this.llmRequestsService.createAttempt(
+        request.id,
+        primaryProvider.id,
+        this.providerModels[primaryProvider.name]
+    )
+
     const startTime = Date.now();
 
     try {
@@ -35,6 +41,13 @@ export class LlmGatewayService {
         );
 
         const latencyMs = Date.now() - startTime;
+
+        await this.llmRequestsService.updateAttempt(primaryAttempt.id, {
+            status: 'SUCCESS',
+            inputTokens: primaryResult.result.usage?.prompt_tokens ?? 0,
+            outputTokens: primaryResult.result.usage?.completion_tokens ?? 0,
+            latencyMs: Date.now() - startTime,
+        });
 
         await this.llmRequestsService.updateRequest(request.id, {
             status: FinalRequestStatus.SUCCESS,
@@ -50,6 +63,13 @@ export class LlmGatewayService {
         };
 
     } catch (primaryError) {
+
+        await this.llmRequestsService.updateAttempt(primaryAttempt.id, {
+            status: 'FAILED',
+            latencyMs: Date.now() - startTime,
+            errorCode: primaryError instanceof Error ? primaryError.name: 'UNKNOWN_ERROR',
+        });
+
         const fallbackProvider =
             await this.providerSelector.selectFallbackProvider(
                 primaryProvider.id,
@@ -67,11 +87,28 @@ export class LlmGatewayService {
             );
         }
 
+        const fallbackAttempt = await this.llmRequestsService.createAttempt(
+            request.id,
+            fallbackProvider.id,
+            this.providerModels[fallbackProvider.name],
+        );
+
+        const fallbackStartTime = Date.now();
+
         try {
             const fallbackResult = await this.executeProvider(
                 fallbackProvider.name,
                 prompt,
             );
+
+            const fallbackLatencyMs = Date.now() - fallbackStartTime;
+
+            await this.llmRequestsService.updateAttempt(fallbackAttempt.id, {
+                status: 'SUCCESS',
+                inputTokens: fallbackResult.result.usage?.prompt_tokens ?? 0,
+                outputTokens: fallbackResult.result.usage?.completion_tokens ?? 0,
+                latencyMs: fallbackLatencyMs,
+            })
 
             const latencyMs = Date.now() - startTime;
 
@@ -90,6 +127,12 @@ export class LlmGatewayService {
             };
 
         } catch (fallbackError) {
+            await this.llmRequestsService.updateAttempt(fallbackAttempt.id, {
+                status: 'FAILED',
+                latencyMs: Date.now() -fallbackStartTime,
+                errorCode: fallbackError instanceof Error ? fallbackError.name: 'UNKNOWN_ERROR',
+            });
+            
             await this.llmRequestsService.updateRequest(request.id, {
                 status: FinalRequestStatus.FAILED,
                 latencyMs: Date.now() - startTime,
