@@ -7,12 +7,13 @@ import { ProvidersModule } from './providers/providers.module';
 import { ScheduleModule } from '@nestjs/schedule';
 import { LlmGatewayModule } from './llm-gateway/llm-gateway.module';
 import { RedisModule } from './redis/redis.module';
+import { ApiKeysModule } from './api-keys/api-keys.module';
 
 @Module({
   
   imports: [
     ScheduleModule.forRoot(),
-    PrismaModule, LlmRequestsModule, ProvidersModule, LlmGatewayModule, RedisModule
+    PrismaModule, LlmRequestsModule, ProvidersModule, LlmGatewayModule, RedisModule, ApiKeysModule
   ],
   controllers: [AppController],
   providers: [AppService],
