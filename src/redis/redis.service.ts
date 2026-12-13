@@ -1,9 +1,10 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnModuleDestroy, OnModuleInit, Logger } from '@nestjs/common';
 import { Redis } from 'ioredis';
 
 @Injectable()
 export class RedisService implements OnModuleDestroy, OnModuleInit {
     private readonly redis: Redis;
+    private readonly logger = new Logger(RedisService.name);
 
     constructor() {
         this.redis = new Redis({
@@ -11,11 +12,19 @@ export class RedisService implements OnModuleDestroy, OnModuleInit {
             port: Number(process.env.REDIS_PORT || 6379),
             maxRetriesPerRequest: 3,
         });
+
+        this.redis.on('error', (error) => {
+            this.logger.warn(`Redis connection error: ${error.message}`);
+        });
     }
 
     async onModuleInit() {
-        await this.redis.ping();
-        console.log('Redis is connected successfully');
+        try {
+            await this.redis.ping();
+            console.log('Redis is connected successfully');
+        } catch (error) {
+            this.logger.warn('Redis is unavailable. Continuing without cache.')
+        }
     }
 
     async onModuleDestroy() {
@@ -32,5 +41,27 @@ export class RedisService implements OnModuleDestroy, OnModuleInit {
 
     async delete(key: string) {
         await this.redis.del(key);
+    }
+
+    async incrementWithExpiry(
+        key: string,
+        ttlSeconds: number
+    ): Promise<number> {
+        const script = `
+        local current = redis.call('INCR', KEYS[1])
+        
+        if current == 1 then
+            redis.call('EXPIRE', KEYS[1], ARGV[1])
+        end
+    `;
+
+    const result = await this.redis.eval(
+        script,
+        1,
+        key,
+        ttlSeconds,
+    );
+
+    return Number(result);
     }
 } 
