@@ -1,6 +1,7 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
+import { group } from 'console';
 
 @Injectable()
 export class ApiKeysService {
@@ -89,5 +90,127 @@ export class ApiKeysService {
                 revokedAt: new Date(),
             },
         });
+    }
+
+    async getUsageStats(apiKeyId: string) {
+        const stats = await this.prisma.llmRequest.aggregate({
+            where: {
+                apiKeyId,
+            },
+            _count:{
+                _all: true,
+            },
+            _sum: {
+                inputTokens: true,
+                outputTokens: true,
+                estimatedCost: true,
+            },
+            _avg: {
+                latencyMs: true,
+            },
+        });
+
+        const successfulRequests = await this.prisma.llmRequest.count({
+            where: {
+                apiKeyId,
+                status: 'SUCCESS',
+            },
+        });
+
+        const failedRequests = await this.prisma.llmRequest.count({
+            where: {
+                apiKeyId,
+                status: 'FAILED',
+            },
+        });
+
+        const cacheHits = await this.prisma.llmRequest.count({
+            where: {
+                apiKeyId,
+                cacheHit: true,
+            },
+        });
+
+        return {
+            totalRequests: stats._count._all,
+            successfulRequests,
+            failedRequests,
+            cacheHits,
+            cacheHitRate:
+                stats._count._all > 0
+                    ? Number(
+                        ((cacheHits / stats._count._all) * 100).toFixed(2),
+                    )
+                  :  0,
+            totalInputTokens: stats._sum.inputTokens ?? 0,
+            totalOutputTokens: stats._sum.outputTokens ?? 0,
+            averageLatencyMs: stats._avg.latencyMs ?? 0,
+            estimatedCost: stats._sum.estimatedCost?.toString() ?? '0',
+        };
+    }
+    
+    async getProviderUsageStats(apiKeyId: string) {
+        const attempts = await this.prisma.llmProviderAttempt.groupBy({
+            by: ['providerId'],
+            where: {
+                request: {
+                    apiKeyId,
+                },
+            },
+            _count: {
+                _all: true,
+            },
+            _sum: {
+                inputTokens: true,
+                outputTokens: true
+            },
+            _avg: {
+                latencyMs: true
+            },
+        });
+
+        const statusGroups = await this.prisma.llmProviderAttempt.groupBy({
+            by: ['providerId', 'status'],
+            where: {
+                request: {
+                    apiKeyId,
+                },
+            },
+            _count: {
+                _all: true,
+            },
+        });
+
+        const results = await Promise.all(
+            attempts.map(async(attempt) => {
+                const provider = await this.prisma.llmProvider.findUnique({
+                    where: {
+                        id: attempt.providerId,
+                    },
+                    select: {
+                        name: true,
+                    },
+                });
+
+                const providerStatuses = statusGroups.filter(
+                    (group) => group.providerId === attempt.providerId,
+                );
+
+                const successfulAttempts = providerStatuses.find((group) => group.status === 'SUCCESS')?._count._all;
+                const failedAttempts = providerStatuses.find((group) => group.status === 'FAILED')?._count._all;
+                const timedOutAttempts = providerStatuses.find((group) => group.status === 'TIMEOUT')?._count._all;
+
+                return {
+                    provider: provider?.name ??'Unknwown',
+                    totalAttempts: attempt._count._all,
+                    inputTokens: attempt._sum.inputTokens ?? 0,
+                    outputTokens: attempt._sum.outputTokens ?? 0,
+                    averageLatencyMs: attempt._avg.latencyMs ?? 0,
+                    successfulAttempts,
+                    failedAttempts,
+                    timedOutAttempts,
+                };
+            }),
+        );
     }
 }
