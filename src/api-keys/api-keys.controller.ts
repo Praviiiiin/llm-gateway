@@ -1,4 +1,4 @@
-import { Body, Controller, Headers, Post, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { Body, Controller, Headers, Post, Get, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { ApiKeysService } from './api-keys.service';
 import { ApiKeyGuard } from './api-key/api-key.guard';
 import type { AuthenticatedRequest } from './api-key/api-key.guard';
@@ -33,4 +33,19 @@ export class ApiKeysController {
         )
     }
 
+    @Get('usage')
+    @UseGuards(ApiKeyGuard)
+    getUsage(@Req() request: AuthenticatedRequest) {
+        return this.apiKeysService.getUsageStats(
+            request.apiKey!.id,
+        )
+    }
+
+    @Get('usage/providers')
+    @UseGuards(ApiKeyGuard)
+    getProviderUsage(@Req() request: AuthenticatedRequest) {
+        return this.apiKeysService.getProviderUsageStats(
+            request.apiKey!.id,
+        );
+    }
 }
