@@ -1,10 +1,4 @@
-import {
-  IsEnum,
-  IsInt,
-  IsOptional,
-  IsString,
-  Min,
-} from 'class-validator';
+import { IsEnum, IsInt, IsOptional, IsString, Min, IsBoolean } from 'class-validator';
 
 export enum FinalRequestStatus {
   SUCCESS = 'SUCCESS',
@@ -38,4 +32,8 @@ export class UpdateLlmRequestDto {
   @IsOptional()
   @IsString()
   providerId?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  cacheHit?: boolean;
 }
