@@ -1,9 +1,31 @@
-import { Injectable } from '@nestjs/common';
-import { ProviderSelectorService } from 'src/providers/provider-selector.service';
-import { LlmRequestsService } from 'src/llm-requests/llm-requests.service';
+
+import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { createHash } from 'crypto';
+import { ProviderSelectorService } from '../providers/provider-selector.service';
+import { ProviderRegistryService } from '../providers/provider-registry.service';
+import { LlmRequestsService } from '../llm-requests/llm-requests.service';
+import { RedisService } from '../redis/redis.service';
 import { FinalRequestStatus } from '../llm-requests/dto/update-llm-request.dto';
-import { ProviderRegistryService } from 'src/providers/provider-registry.service';
-import { ServiceUnavailableException } from '@nestjs/common';
+
+interface ProviderResult {
+    response: string | null;
+    model: string;
+    usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+    };
+}
+
+interface ProviderExecution {
+    model: string;
+    result: ProviderResult;
+}
+
+interface CachedResponse {
+    provider: string;
+    providerId: string,
+    result: ProviderResult;
+}
 
 @Injectable()
 export class LlmGatewayService {
@@ -16,69 +38,198 @@ export class LlmGatewayService {
         private readonly providerSelector: ProviderSelectorService,
         private readonly providerRegistry: ProviderRegistryService,
         private readonly llmRequestsService: LlmRequestsService,
+        private readonly redisService: RedisService,
     ) {}
+    async generate(prompt: string, apiKeyId: string) {
 
-    async generate(prompt: string) {
-    const primaryProvider = await this.providerSelector.selectProvider();
+        const requestStartTime = Date.now();
 
-    const request = await this.llmRequestsService.createPendingRequest(
-        this.providerModels[primaryProvider.name],
-        primaryProvider.id,
-    );
+        for (const model of Object.values(this.providerModels)) {
 
-    const primaryAttempt = await this.llmRequestsService.createAttempt(
-        request.id,
-        primaryProvider.id,
-        this.providerModels[primaryProvider.name]
-    )
+            const cacheKey = this.generateCacheKey(prompt, model, apiKeyId);
 
-    const startTime = Date.now();
+            let cachedResponse: string | null = null;
 
-    try {
-        const primaryResult = await this.executeProvider(
-            primaryProvider.name,
-            prompt,
-        );
+            try {
+                cachedResponse = await this.redisService.get(cacheKey);
+            } catch {
+                break;
+            }
 
-        const latencyMs = Date.now() - startTime;
+            if (cachedResponse) {
 
-        await this.llmRequestsService.updateAttempt(primaryAttempt.id, {
-            status: 'SUCCESS',
-            inputTokens: primaryResult.result.usage?.prompt_tokens ?? 0,
-            outputTokens: primaryResult.result.usage?.completion_tokens ?? 0,
-            latencyMs: Date.now() - startTime,
-        });
+                let cachedData: CachedResponse;
 
-        await this.llmRequestsService.updateRequest(request.id, {
-            status: FinalRequestStatus.SUCCESS,
-            inputTokens: primaryResult.result.usage?.prompt_tokens ?? 0,
-            outputTokens: primaryResult.result.usage?.completion_tokens ?? 0,
-            latencyMs,
-        });
+                try {
+                    cachedData = JSON.parse(cachedResponse) as CachedResponse;
 
-        return {
-            requestId: request.id,
-            provider: primaryProvider.name,
-            ...primaryResult.result,
-        };
+                    if (
+                        typeof cachedData.provider !== 'string' ||
+                        typeof cachedData.result.model !== 'string' || !cachedData.result ||
+                        typeof cachedData.result.model !== 'string' ||
+                        (
+                            typeof cachedData.result.response !== 'string' &&
+                            cachedData.result.response !== null
+                        )
+                    ) {
+                        throw new Error('Invalid cached response');
+                    }
 
-    } catch (primaryError) {
+                } catch {
+                    try {
+                        await this.redisService.delete(cacheKey);
+                    } catch {
+                       
+                    }
 
-        await this.llmRequestsService.updateAttempt(primaryAttempt.id, {
-            status: 'FAILED',
-            latencyMs: Date.now() - startTime,
-            errorCode: primaryError instanceof Error ? primaryError.name: 'UNKNOWN_ERROR',
-        });
+                    continue;
+                }
 
-        const fallbackProvider =
-            await this.providerSelector.selectFallbackProvider(
+                const request =
+                    await this.llmRequestsService.createPendingRequest(model, undefined, apiKeyId);
+
+                await this.llmRequestsService.updateRequest(request.id, {
+                    status: FinalRequestStatus.SUCCESS,
+                    cacheHit: true,
+                    cachedFromProviderId: cachedData.providerId,
+                    latencyMs: Date.now() - requestStartTime,
+                });
+
+                return {
+                    requestId: request.id,
+                    provider: cachedData.provider,
+                    ...cachedData.result,
+                };
+            }
+        }
+
+        const primaryProvider =
+            await this.providerSelector.selectProvider();
+
+        const primaryModel = this.providerModels[primaryProvider.name];
+
+        if (!primaryModel) {
+            throw new ServiceUnavailableException(
+                `No model configured for provider: ${primaryProvider.name}`,
+            );
+        }
+
+        const request =
+            await this.llmRequestsService.createPendingRequest(
+                primaryModel,
                 primaryProvider.id,
+                apiKeyId,
             );
 
-        if (!fallbackProvider) {
+        const primaryAttempt =
+            await this.llmRequestsService.createAttempt(
+                request.id,
+                primaryProvider.id,
+                primaryModel,
+            );
+
+        const primaryStartTime = Date.now();
+
+        let primaryExecution: ProviderExecution | undefined;
+        let primaryError: unknown;
+
+        try {
+            primaryExecution = await this.executeProvider(
+                primaryProvider.name,
+                prompt,
+            );
+        } catch (error) {
+            primaryError = error;
+        }
+
+        if (primaryExecution) {
+
+            const latencyMs = Date.now() - primaryStartTime;
+
+            await this.llmRequestsService.updateAttempt(
+                primaryAttempt.id,
+                {
+                    status: 'SUCCESS',
+                    inputTokens:
+                        primaryExecution.result.usage?.prompt_tokens ?? 0,
+                    outputTokens:
+                        primaryExecution.result.usage?.completion_tokens ?? 0,
+                    latencyMs,
+                },
+            );
+
+            await this.llmRequestsService.updateRequest(request.id, {
+                status: FinalRequestStatus.SUCCESS,
+                inputTokens:
+                    primaryExecution.result.usage?.prompt_tokens ?? 0,
+                outputTokens:
+                    primaryExecution.result.usage?.completion_tokens ?? 0,
+                latencyMs: Date.now() - requestStartTime,
+            });
+
+            try {
+                const cacheKey = this.generateCacheKey(
+                    prompt,
+                    primaryExecution.model,
+                    apiKeyId
+                );
+
+                await this.redisService.set(
+                    cacheKey,
+                    JSON.stringify({
+                        provider: primaryProvider.name,
+                        providerId: primaryProvider.id,
+                        result: primaryExecution.result,
+                    }),
+                    3600,
+                );
+            } catch {
+                
+            }
+
+            return {
+                requestId: request.id,
+                provider: primaryProvider.name,
+                ...primaryExecution.result,
+            };
+        }
+
+        await this.llmRequestsService.updateAttempt(
+            primaryAttempt.id,
+            {
+                status: 'FAILED',
+                latencyMs: Date.now() - primaryStartTime,
+                errorCode:
+                    primaryError instanceof Error
+                        ? primaryError.name
+                        : 'UNKNOWN_ERROR',
+            },
+        );
+
+        let fallbackProvider;
+
+        try {
+            fallbackProvider =
+                await this.providerSelector.selectFallbackProvider(
+                    primaryProvider.id,
+                );
+        } catch {
             await this.llmRequestsService.updateRequest(request.id, {
                 status: FinalRequestStatus.FAILED,
-                latencyMs: Date.now() - startTime,
+                latencyMs: Date.now() - requestStartTime,
+                errorCode: 'FALLBACK_SELECTION_FAILED',
+            });
+
+            throw new ServiceUnavailableException(
+                'Unable to select a fallback provider',
+            );
+        }
+
+        if (!fallbackProvider) {
+
+            await this.llmRequestsService.updateRequest(request.id, {
+                status: FinalRequestStatus.FAILED,
+                latencyMs: Date.now() - requestStartTime,
                 errorCode: 'ALL_PROVIDERS_FAILED',
             });
 
@@ -87,82 +238,153 @@ export class LlmGatewayService {
             );
         }
 
-        const fallbackAttempt = await this.llmRequestsService.createAttempt(
-            request.id,
-            fallbackProvider.id,
-            this.providerModels[fallbackProvider.name],
-        );
+        const fallbackModel = this.providerModels[fallbackProvider.name];
+
+        if (!fallbackModel) {
+
+            await this.llmRequestsService.updateRequest(request.id, {
+                status: FinalRequestStatus.FAILED,
+                latencyMs: Date.now() - requestStartTime,
+                errorCode: 'FALLBACK_MODEL_NOT_CONFIGURED',
+            });
+
+            throw new ServiceUnavailableException(
+                `No model configured for provider: ${fallbackProvider.name}`,
+            );
+        }
+
+        const fallbackAttempt =
+            await this.llmRequestsService.createAttempt(
+                request.id,
+                fallbackProvider.id,
+                fallbackModel,
+            );
 
         const fallbackStartTime = Date.now();
 
+        let fallbackExecution: ProviderExecution | undefined;
+        let fallbackError: unknown;
+
         try {
-            const fallbackResult = await this.executeProvider(
+            fallbackExecution = await this.executeProvider(
                 fallbackProvider.name,
                 prompt,
             );
+        } catch (error) {
+            fallbackError = error;
+        }
 
-            const fallbackLatencyMs = Date.now() - fallbackStartTime;
+        if (fallbackExecution) {
 
-            await this.llmRequestsService.updateAttempt(fallbackAttempt.id, {
-                status: 'SUCCESS',
-                inputTokens: fallbackResult.result.usage?.prompt_tokens ?? 0,
-                outputTokens: fallbackResult.result.usage?.completion_tokens ?? 0,
-                latencyMs: fallbackLatencyMs,
-            })
+            const fallbackLatencyMs =
+                Date.now() - fallbackStartTime;
 
-            const latencyMs = Date.now() - startTime;
+            await this.llmRequestsService.updateAttempt(
+                fallbackAttempt.id,
+                {
+                    status: 'SUCCESS',
+                    inputTokens:
+                        fallbackExecution.result.usage?.prompt_tokens ?? 0,
+                    outputTokens:
+                        fallbackExecution.result.usage?.completion_tokens ?? 0,
+                    latencyMs: fallbackLatencyMs,
+                },
+            );
 
             await this.llmRequestsService.updateRequest(request.id, {
-                providerId: fallbackProvider.id,
                 status: FinalRequestStatus.SUCCESS,
-                inputTokens: fallbackResult.result.usage?.prompt_tokens ?? 0,
-                outputTokens: fallbackResult.result.usage?.completion_tokens ?? 0,
-                latencyMs,
+                inputTokens:
+                    fallbackExecution.result.usage?.prompt_tokens ?? 0,
+                outputTokens:
+                    fallbackExecution.result.usage?.completion_tokens ?? 0,
+                latencyMs: Date.now() - requestStartTime,
             });
+
+            try {
+                const cacheKey = this.generateCacheKey(
+                    prompt,
+                    fallbackExecution.model,
+                    apiKeyId
+                );
+
+                await this.redisService.set(
+                    cacheKey,
+                    JSON.stringify({
+                        provider: fallbackProvider.name,
+                        providerId: primaryProvider.id,
+                        result: fallbackExecution.result,
+                    }),
+                    3600,
+                );
+            } catch {
+            }
 
             return {
                 requestId: request.id,
                 provider: fallbackProvider.name,
-                ...fallbackResult.result,
+                ...fallbackExecution.result,
             };
-
-        } catch (fallbackError) {
-            await this.llmRequestsService.updateAttempt(fallbackAttempt.id, {
-                status: 'FAILED',
-                latencyMs: Date.now() -fallbackStartTime,
-                errorCode: fallbackError instanceof Error ? fallbackError.name: 'UNKNOWN_ERROR',
-            });
-            
-            await this.llmRequestsService.updateRequest(request.id, {
-                status: FinalRequestStatus.FAILED,
-                latencyMs: Date.now() - startTime,
-                errorCode: 'ALL_PROVIDERS_FAILED',
-            });
-
-            throw new ServiceUnavailableException(
-                'All available LLM providers failed',
-            );
         }
+
+        await this.llmRequestsService.updateAttempt(
+            fallbackAttempt.id,
+            {
+                status: 'FAILED',
+                latencyMs: Date.now() - fallbackStartTime,
+                errorCode:
+                    fallbackError instanceof Error
+                        ? fallbackError.name
+                        : 'UNKNOWN_ERROR',
+            },
+        );
+
+        await this.llmRequestsService.updateRequest(request.id, {
+            status: FinalRequestStatus.FAILED,
+            latencyMs: Date.now() - requestStartTime,
+            errorCode: 'ALL_PROVIDERS_FAILED',
+        });
+
+        throw new ServiceUnavailableException(
+            'All available LLM providers failed',
+        );
     }
-}
 
     private async executeProvider(
         providerName: string,
         prompt: string,
-    ) {
+    ): Promise<ProviderExecution> {
+
         const model = this.providerModels[providerName];
 
-        if(!model) {
+        if (!model) {
             throw new ServiceUnavailableException(
-                `No model configured for the provider: ${providerName}`,
+                `No model configured for provider: ${providerName}`,
             );
         }
 
-        const adapter = this.providerRegistry.getAdapter(providerName);
+        const adapter =
+            this.providerRegistry.getAdapter(providerName);
+        const result = await adapter.generateResponse(prompt, model);
 
         return {
             model,
-            result: await adapter.generateResponse(prompt, model)
+            result: {
+                ...result,
+                usage: result.usage ?? undefined,
+            },
         };
+    }
+
+    private generateCacheKey(
+        prompt: string,
+        model: string,
+        apiKeyId: string
+    ): string {
+
+        const hash = createHash('sha256')
+            .update(JSON.stringify({ apiKeyId, prompt, model }))
+            .digest('hex');
+
+        return `llm-cache:v2:${hash}`;
     }
 }
