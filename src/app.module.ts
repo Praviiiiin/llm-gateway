@@ -8,6 +8,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { LlmGatewayModule } from './llm-gateway/llm-gateway.module';
 import { RedisModule } from './redis/redis.module';
 import { ApiKeysModule } from './api-keys/api-keys.module';
+import { PricingService } from './pricing/pricing.service';
 
 @Module({
   
@@ -16,6 +17,6 @@ import { ApiKeysModule } from './api-keys/api-keys.module';
     PrismaModule, LlmRequestsModule, ProvidersModule, LlmGatewayModule, RedisModule, ApiKeysModule
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [AppService, PricingService],
 })
 export class AppModule {}
