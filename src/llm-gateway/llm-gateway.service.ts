@@ -6,6 +6,7 @@ import { ProviderRegistryService } from '../providers/provider-registry.service'
 import { LlmRequestsService } from '../llm-requests/llm-requests.service';
 import { RedisService } from '../redis/redis.service';
 import { FinalRequestStatus } from '../llm-requests/dto/update-llm-request.dto';
+import { PricingService } from 'src/pricing/pricing.service';
 
 interface ProviderResult {
     response: string | null;
@@ -39,6 +40,7 @@ export class LlmGatewayService {
         private readonly providerRegistry: ProviderRegistryService,
         private readonly llmRequestsService: LlmRequestsService,
         private readonly redisService: RedisService,
+        private readonly pricingService: PricingService,
     ) {}
     async generate(prompt: string, apiKeyId: string) {
 
@@ -146,6 +148,17 @@ export class LlmGatewayService {
 
             const latencyMs = Date.now() - primaryStartTime;
 
+            const inputTokens = primaryExecution.result.usage?.prompt_tokens ?? 0;
+            const outputTokens = primaryExecution.result.usage?.completion_tokens ?? 0;
+            const estimatedCost = this.pricingService.calculateCost(
+                primaryExecution.model,
+                inputTokens,
+                outputTokens,
+            )
+
+            const totalRequestCost = await this.llmRequestsService.getTotalAttemptCost(request.id);
+            
+
             await this.llmRequestsService.updateAttempt(
                 primaryAttempt.id,
                 {
@@ -155,6 +168,7 @@ export class LlmGatewayService {
                     outputTokens:
                         primaryExecution.result.usage?.completion_tokens ?? 0,
                     latencyMs,
+                    estimatedCost,
                 },
             );
 
@@ -276,8 +290,16 @@ export class LlmGatewayService {
 
         if (fallbackExecution) {
 
-            const fallbackLatencyMs =
-                Date.now() - fallbackStartTime;
+            const fallbackLatencyMs = Date.now() - fallbackStartTime;
+
+            const inputTokens = fallbackExecution.result.usage?.prompt_tokens ?? 0;
+            const outputTokens = fallbackExecution.result.usage?.completion_tokens ?? 0;
+            const estimatedCost = this.pricingService.calculateCost(
+                fallbackExecution.model,
+                inputTokens,
+                outputTokens,
+            )
+
 
             await this.llmRequestsService.updateAttempt(
                 fallbackAttempt.id,
@@ -288,6 +310,7 @@ export class LlmGatewayService {
                     outputTokens:
                         fallbackExecution.result.usage?.completion_tokens ?? 0,
                     latencyMs: fallbackLatencyMs,
+                    estimatedCost,
                 },
             );
 
