@@ -73,7 +73,7 @@ model LlmRequest {
 
   inputTokens   Int      @default(0)
   outputTokens  Int      @default(0)
-  estimatedCost Decimal? @default(0) @db.Decimal(12, 8)
+  estimatedCost Decimal? @default(0) @db.Decimal(18, 12)
 
   latencyMs Int?
   errorCode String?
@@ -106,10 +106,11 @@ model LlmProviderAttempt {
   model  String
   status RequestStatus @default(PENDING)
 
-  inputTokens  Int     @default(0)
-  outputTokens Int     @default(0)
-  latencyMs    Int?
-  errorCode    String?
+  inputTokens   Int      @default(0)
+  outputTokens  Int      @default(0)
+  estimatedCost Decimal? @db.Decimal(18, 12)
+  latencyMs     Int?
+  errorCode     String?
 
   createdAt DateTime @default(now())
 
