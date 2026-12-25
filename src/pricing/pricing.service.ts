@@ -30,7 +30,7 @@ export class PricingService {
             throw new Error(`Pricing is not configured for model : ${model}`);
         }
 
-        const inputCost = (inputTokens * modelPricing.inputPricePerMillion) / 1_100_000;
+        const inputCost = (inputTokens * modelPricing.inputPricePerMillion) / 1_000_000;
 
         const outputCost = (outputTokens * modelPricing.outputPricePerMillion) / 1_000_000;
 
