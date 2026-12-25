@@ -30,6 +30,7 @@ export class LlmRequestsService {
             errorCode?: string;
             cachedFromProviderId?: string;
             cacheHit?: boolean;
+            estimatedCost?: number;
         },
     ) {
         return this.prisma.llmRequest.update({
@@ -69,6 +70,7 @@ export class LlmRequestsService {
             outputTokens?: number,
             latencyMs?: number,
             errorCode?: string,
+            estimatedCost?: number,
         },
     ) {
         return this.prisma.llmProviderAttempt.update({
@@ -76,6 +78,20 @@ export class LlmRequestsService {
                 id,
             },
             data
+            
         });
+    }
+
+    async getTotalAttemptCost(requestId: string): Promise<number> {
+        const result = await this.prisma.llmProviderAttempt.aggregate({
+            where: {
+                requestId,
+            },
+            _sum: {
+                estimatedCost: true,
+            },
+        });
+
+        return result._sum.estimatedCost?.toNumber() ?? 0;
     }
 }
