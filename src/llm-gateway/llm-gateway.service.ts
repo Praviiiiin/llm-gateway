@@ -156,9 +156,6 @@ export class LlmGatewayService {
                 outputTokens,
             )
 
-            const totalRequestCost = await this.llmRequestsService.getTotalAttemptCost(request.id);
-            
-
             await this.llmRequestsService.updateAttempt(
                 primaryAttempt.id,
                 {
@@ -172,6 +169,8 @@ export class LlmGatewayService {
                 },
             );
 
+            const totalRequestCost = await this.llmRequestsService.getTotalAttemptCost(request.id);
+
             await this.llmRequestsService.updateRequest(request.id, {
                 status: FinalRequestStatus.SUCCESS,
                 inputTokens:
@@ -179,6 +178,7 @@ export class LlmGatewayService {
                 outputTokens:
                     primaryExecution.result.usage?.completion_tokens ?? 0,
                 latencyMs: Date.now() - requestStartTime,
+                estimatedCost: totalRequestCost,
             });
 
             try {
@@ -314,6 +314,8 @@ export class LlmGatewayService {
                 },
             );
 
+            const totalRequestCost = await this.llmRequestsService.getTotalAttemptCost(request.id);
+
             await this.llmRequestsService.updateRequest(request.id, {
                 status: FinalRequestStatus.SUCCESS,
                 inputTokens:
@@ -321,6 +323,7 @@ export class LlmGatewayService {
                 outputTokens:
                     fallbackExecution.result.usage?.completion_tokens ?? 0,
                 latencyMs: Date.now() - requestStartTime,
+                estimatedCost: totalRequestCost,
             });
 
             try {
@@ -334,7 +337,7 @@ export class LlmGatewayService {
                     cacheKey,
                     JSON.stringify({
                         provider: fallbackProvider.name,
-                        providerId: primaryProvider.id,
+                        providerId: fallbackProvider.id,
                         result: fallbackExecution.result,
                     }),
                     3600,
