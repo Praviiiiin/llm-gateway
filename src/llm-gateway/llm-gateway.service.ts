@@ -337,7 +337,7 @@ export class LlmGatewayService {
                     cacheKey,
                     JSON.stringify({
                         provider: fallbackProvider.name,
-                        providerId: fallbackProvider.id,
+                        providerId: fallbackProvider`llmpcachc`.id,
                         result: fallbackExecution.result,
                     }),
                     3600,
@@ -411,6 +411,6 @@ export class LlmGatewayService {
             .update(JSON.stringify({ apiKeyId, prompt, model }))
             .digest('hex');
 
-        return `llm-cache:v2:${hash}`;
+        return `llm-cache:v3:${hash}`;
     }
 }
