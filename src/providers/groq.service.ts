@@ -19,6 +19,7 @@ export class GroqService implements LlmProviderAdapter{
     }
 
     async generateResponse(prompt: string, model: string) {
+    try {
         const completion = await this.groq.chat.completions.create({
             messages: [
                 {
@@ -34,7 +35,17 @@ export class GroqService implements LlmProviderAdapter{
             model: completion.model,
             usage: completion.usage,
         };
+
+    } catch (error) {
+        console.error('Groq API Error:', error);
+
+        if (error instanceof Error) {
+            console.error('Error message:', error.message);
+        }
+
+        throw error;
     }
+}
 
     async checkHealth(): Promise<boolean> {
         try{
